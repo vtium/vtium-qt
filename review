@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Launch the same acceptance pages as the pinned terminal engine.
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+if [[ ${1:-} == --qt ]]; then
+    shift
+    cargo build --locked --release
+    # The widget starts SHELL -i in a new PTY. Pass page names as data.
+    export VTIUM_REVIEW_SHELL=${SHELL:-/bin/sh}
+    export ACCEPT_ONLY="$*"
+    SHELL="$PWD/review" exec ./target/release/vtium-qt
+elif [[ ${1:-} == -i && -n ${VTIUM_REVIEW_SHELL:-} ]]; then
+    export SHELL="$VTIUM_REVIEW_SHELL"
+    unset VTIUM_REVIEW_SHELL
+    shift
+fi
+
+source_dir=$(cargo metadata --locked --format-version=1 | python3 -c '
+import json, pathlib, sys
+p = next(p for p in json.load(sys.stdin)["packages"] if p["name"] == "vtium-term")
+print(pathlib.Path(p["manifest_path"]).parents[2])')
+walk="$source_dir/tools/vt/accept.sh"
+if [[ ${1:-} == --check ]]; then
+    exec bash "$walk" "$@"
+fi
+cargo build --locked --release --manifest-path "$source_dir/Cargo.toml" \
+    --target-dir "$PWD/target/acceptance" -p vtium-specimens --bin specimens
+export ACCEPT_SPECIMENS="$PWD/target/acceptance/release/specimens"
+export ACCEPT_DIR="${ACCEPT_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/vtium-qt/acceptance}"
+export ACCEPT_LABEL="vtium-qt $(basename "$source_dir")"
+unset ACCEPT_VTIUM_CONF ACCEPT_RENDER_PATH ACCEPT_VT ACCEPT_FEATURES ACCEPT_BINARY ACCEPT_LOOK
+exec bash "$walk" "$@"

@@ -27,7 +27,22 @@ cargo test --locked
 QT_QPA_PLATFORM=offscreen cargo run --locked --release -- --self-test
 ```
 
-The self-test needs Qt's offscreen platform plugin, `/bin/sh`, `stty`, and `dd`. It sends Qt key events to a real shell in a private pseudoterminal (PTY). The shell asks for a terminal status report and reads the reply. The test checks the new size of 91 columns by 27 rows, samples a background color in the painted window, and exits the shell.
+The self-test needs Qt's offscreen platform plugin, `/bin/sh`, `stty`, and `dd`. It sends Qt key events to a real shell in a private pseudoterminal (PTY). The shell asks for a terminal status report and reads the reply. The test checks the new size of 91 columns by 27 rows, checks a background color and the coverage of full and half blocks, and exits the shell.
+
+## Try the acceptance pages
+
+From the project directory in an existing VTium Qt shell, run `./review`. To open a new Qt window from a desktop terminal, run one of these commands.
+
+```sh
+./review --qt                  # all pages
+./review --qt card             # the test card
+./review --qt reflow links     # two selected pages
+./review --check               # list the available pages without opening Qt
+```
+
+The script needs Bash and Python 3. It locates the same vtium revision that Cargo uses for the engine and builds its test card on first use. Allow at least 80 columns by 25 rows. Resize the window and press `r` to redraw. Press `s` to skip a question, `b` to go back or `q` to quit. Running the same selection again offers to resume. Set `ACCEPT_NOPROMPT=1` to browse without recording answers.
+
+Qt records its results under `$XDG_STATE_HOME/vtium-qt/acceptance`, usually `~/.local/state/vtium-qt/acceptance`. This walk tests the Qt host and Rust engine together. For example, the Qt adapter currently omits underline styles and the widget draws rectangular blocks itself. Font switching, image handling, console routing and the CPU and GPU renderers need their own checks in vtium.
 
 ## Where the work happens
 

@@ -55,6 +55,32 @@ static uint32_t keysym(int key) {
   }
 }
 
+// Use the same cell edges as the background. A font's ink can end a
+// pixel before the edge, which shows through solid areas of ANSI art.
+static bool paintBlock(QPainter &p, const QRect &box, const QString &text,
+                       QColor ink) {
+  if (text.size() != 1)
+    return false;
+  const auto u = text.front().unicode();
+  QRectF part(box);
+  if (u == 0x2580)
+    part.setHeight(part.height() / 2);
+  else if (u >= 0x2581 && u <= 0x2588)
+    part.setTop(part.top() + part.height() * (0x2588 - u) / 8);
+  else if (u >= 0x2589 && u <= 0x258f)
+    part.setWidth(part.width() * (0x2590 - u) / 8);
+  else if (u == 0x2590)
+    part.setLeft(part.left() + part.width() / 2);
+  else if (u == 0x2594)
+    part.setHeight(part.height() / 8);
+  else if (u == 0x2595)
+    part.setLeft(part.left() + part.width() * 7 / 8);
+  else
+    return false;
+  p.fillRect(part, ink);
+  return true;
+}
+
 class Window final : public QWidget {
   rust::Box<Engine> term = engine();
   QProcess shell;
@@ -118,11 +144,14 @@ class Window final : public QWidget {
       QRect box(x, y, cw * c.columns, ch);
       p.fillRect(box, QColor::fromRgb(c.bg));
       if (!c.text.empty()) {
-        p.setClipRect(box);
-        p.setPen(QColor::fromRgb(c.fg));
-        p.drawText(x, y + baseline,
-                   QString::fromUtf8(c.text.data(), c.text.size()));
-        p.setClipping(false);
+        auto text = QString::fromUtf8(c.text.data(), c.text.size());
+        auto ink = QColor::fromRgb(c.fg);
+        if (!paintBlock(p, box, text, ink)) {
+          p.setClipRect(box);
+          p.setPen(ink);
+          p.drawText(x, y + baseline, text);
+          p.setClipping(false);
+        }
       }
       if (c.cursor)
         p.fillRect(x, y + ch - 2, cw, 2, QColor::fromRgb(c.fg));
@@ -173,7 +202,7 @@ class Window final : public QWidget {
     // Read DSR in raw mode. Echoed command text cannot satisfy the color check.
     typeLine(
         R"sh(stty raw -echo; printf '\033[5n'; r=$(dd bs=1 count=4 2>/dev/null); stty sane; if test "$r" = "$(printf '\033[0n')";
-        then printf '\033[2J\033[H\033[48;2;12;45;78mOK '; stty size; fi)sh");
+        then printf '\033[2J\033[H\033[48;2;12;45;78mOK '; stty size; printf '\033[38;2;10;240;127m██\r\n▀▄▌▐'; fi)sh");
     auto poll = new QTimer(this);
     connect(poll, &QTimer::timeout, this, [this, poll] {
       auto frame = term->snapshot();
@@ -186,12 +215,29 @@ class Window final : public QWidget {
         line += text.empty() ? QByteArray(" ")
                              : QByteArray(text.data(), text.size());
       }
-      if (line != "OK 27 91")
+      if (line != "OK 27 91" || cells[2 * 91 + 3].text.empty())
         return;
       auto image = grab().toImage();
       if (image.pixelColor(int(2.5 * cw * image.devicePixelRatio()), 1) !=
           QColor(12, 45, 78))
         return fail("Qt background color differs from the engine");
+      // Check every pixel where adjacent full blocks meet, then the
+      // two sides of each horizontal and vertical half block.
+      auto ratio = image.devicePixelRatio();
+      auto ink = QColor(10, 240, 127);
+      auto paper = QColor(12, 45, 78);
+      for (int y = qRound(ch * ratio); y < qRound(2 * ch * ratio); ++y)
+        for (int x = 0; x < qRound(2 * cw * ratio); ++x)
+          if (image.pixelColor(x, y) != ink)
+            return fail("Qt left a gap in a solid block");
+      for (int i = 0; i < 4; ++i)
+        for (int half = 0; half < 2; ++half) {
+          auto x = (i + (i < 2 ? 0.5 : 0.25 + half * 0.5)) * cw;
+          auto y = (2 + (i < 2 ? 0.25 + half * 0.5 : 0.5)) * ch;
+          if (image.pixelColor(int(x * ratio), int(y * ratio)) !=
+              (half == i % 2 ? ink : paper))
+            return fail("Qt drew the wrong half of a block");
+        }
       poll->stop();
       verified = true;
       typeLine("exit 0");
@@ -210,7 +256,8 @@ public:
     ch = std::max(1, fontMetrics().height());
     baseline = fontMetrics().ascent();
     setMinimumSize(20 * cw, 4 * ch);
-    resize(cols * cw, rows * ch);
+    resize(cols * cw,
+           (qEnvironmentVariableIsSet("VTIUM_REVIEW_SHELL") ? 30 : rows) * ch);
   }
 
   bool start(bool check) {
@@ -262,7 +309,7 @@ public:
                 return fail("Shell ended unexpectedly");
               if (checking && code == 0)
                 std::puts(
-                    "Qt, PTY, keyboard, size, DSR and frame color verified");
+                    "Qt, PTY, keyboard, size, DSR, color and blocks verified");
               QCoreApplication::exit(code);
             });
     input.setSocket(master);
